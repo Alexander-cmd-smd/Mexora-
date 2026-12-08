@@ -124,19 +124,11 @@ $('auth-form').addEventListener('submit',async e=>{
    if(!displayName)throw new Error('Please choose a display name.');
    const cr=await createUserWithEmailAndPassword(auth,email,password);
    await updateProfile(cr.user,{displayName});
-   await sendEmailVerification(cr.user);
-   await signOut(auth);
-   showAuth('login');$('identity').value=email;
-   $('auth-notice').textContent='Account created. Check your email, verify your address, then log in. Your MEXORA profile will be created when you first sign in after verification.';
+   $('auth-notice').textContent='Your account has been created. Signing you in to MEXORA…';
    $('auth-notice').classList.remove('hidden');
+   // Keep the newly created Firebase session active; email verification is not a login blocker.
   }else{
-   const cr=await signInWithEmailAndPassword(auth,email,password);
-   if(!cr.user.emailVerified){
-    try{await sendEmailVerification(cr.user);}finally{await signOut(auth);}
-    $('auth-notice').textContent='Your email is not verified yet. We sent a new verification link. Verify it, then log in again.';
-    $('auth-notice').classList.remove('hidden');
-    return;
-   }
+   await signInWithEmailAndPassword(auth,email,password);
    $('auth-notice').textContent='Signed in. Loading your MEXORA account…';
    $('auth-notice').classList.remove('hidden');
    // The single auth-state listener below loads the profile and opens the app.
@@ -163,7 +155,7 @@ $('auth-form').addEventListener('submit',async e=>{
   $('auth-submit').textContent=authMode==='signup'?'Create account':'Log in';
  }
 });
-async function ensureProfile(){const r=doc(db,'profiles',currentUser.uid),s=await getDoc(r);if(s.exists()){currentProfile=s.data()||{};return;}const fresh={uid:currentUser.uid,name:currentUser.displayName||'Mexora member',photoURL:'',city:'',bio:'',intent:'Friendship and dating',interests:'',gender:'Rather not say',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};await setDoc(r,fresh);currentProfile={...fresh};}
+async function ensureProfile(){const fresh={uid:currentUser.uid,name:currentUser.displayName||'Mexora member',photoURL:'',city:'',bio:'',intent:'Friendship and dating',interests:'',gender:'Rather not say'};try{const r=doc(db,'profiles',currentUser.uid),s=await getDoc(r);if(s.exists()){currentProfile={...fresh,...(s.data()||{})};return;}await setDoc(r,{...fresh,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});currentProfile=fresh;window.mexoraProfileWarning='Your account is signed in, but Firestore did not save your profile. Some database features may not work until the Firestore rules are updated.';}catch(error){console.error('MEXORA profile database access:',error);currentProfile=fresh;window.mexoraProfileWarning='You are signed in, but your profile database access was denied ('+(error.code||'unknown error')+'). The app will open, but database features need correct Firestore rules.';}}
 function enterApp(){$('welcome').classList.add('hidden');$('app').classList.remove('hidden');$('side-name').textContent=currentProfile.name||currentUser.displayName||'Mexora member';$('side-city').textContent=currentProfile.city||'Add your city in Profile';updateProfileForm();startFeed();startReposts();startChats();renderPeople();navigate('home');window.scrollTo({top:0,behavior:'smooth'});}
 async function logout(){[feedUnsub,repostUnsub,chatListUnsub,messageUnsub].forEach(fn=>{if(fn)fn()});feedUnsub=repostUnsub=chatListUnsub=messageUnsub=null;Object.values(likesUnsubs).forEach(fn=>fn());likesUnsubs={};try{await signOut(auth)}catch(e){console.error(e)}currentUser=null;currentProfile={};activeConversation=null;$('app').classList.add('hidden');$('welcome').classList.remove('hidden');$('password').value='';$('identity').value='';showAuth('login');toast('You have logged out.');}
 function navigate(section){document.querySelectorAll('.section').forEach(el=>el.classList.remove('active'));const t=$('section-'+section);if(t)t.classList.add('active');document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.section===section));window.scrollTo({top:0,behavior:'smooth'});if(section==='discover')renderPeople();if(section==='match')loadDailyMatch();}
@@ -227,7 +219,7 @@ async function openChat(id,otherUid,name){activeConversation=id;activeRecipient=
 async function sendChatMessage(){if(!activeConversation||!activeRecipient)return;const text=$('chat-text').value.trim();if(!text){toast('Write a message first.');return;}$('send-chat').disabled=true;try{const imageURL='';await addDoc(collection(db,'conversations',activeConversation,'messages'),{senderId:currentUser.uid,recipientId:activeRecipient,text,imageURL,createdAt:serverTimestamp()});await updateDoc(doc(db,'conversations',activeConversation),{updatedAt:serverTimestamp()});$('chat-text').value='';}catch(e){console.error(e);toast(e.message||'Message failed. Check Firebase rules.');}finally{$('send-chat').disabled=false;}}
 function toast(message){const el=$('toast');el.textContent=message;el.classList.remove('hidden');clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>el.classList.add('hidden'),3500);}
 window.showAuth=showAuth;window.navigate=navigate;window.loadDailyMatch=loadDailyMatch;window.messageDailyMatch=messageDailyMatch;window.chooseDailyMatch=chooseDailyMatch;window.logout=logout;window.createPost=createPost;window.likePost=likePost;window.openComments=openComments;window.repostPost=repostPost;window.renderPeople=renderPeople;window.openProfile=openProfile;window.closeModal=closeModal;window.startChat=startChat;window.openChat=openChat;window.sendChatMessage=sendChatMessage;window.toast=toast;
-onAuthStateChanged(auth,async user=>{try{await authPersistenceReady;}catch(e){console.error('Auth persistence setup failed:',e);}if(user&&user.emailVerified){currentUser=user;try{await ensureProfile();enterApp();$('auth-notice').classList.add('hidden');}catch(e){console.error('MEXORA profile bootstrap failed:',e);currentUser=null;$('app').classList.add('hidden');$('welcome').classList.remove('hidden');$('auth-error').textContent='You are signed in, but your profile could not load ('+(e.code||'unknown error')+'). Check the published Firestore profiles rules.';}}else{currentUser=null;$('app').classList.add('hidden');$('welcome').classList.remove('hidden');}});showAuth('login');
+onAuthStateChanged(auth,async user=>{try{await authPersistenceReady;}catch(e){console.error('Auth persistence setup failed:',e);}if(user){currentUser=user;await ensureProfile();enterApp();if(window.mexoraProfileWarning){$('auth-notice').textContent=window.mexoraProfileWarning;$('auth-notice').classList.remove('hidden');}else{$('auth-notice').classList.add('hidden');}}else{currentUser=null;currentProfile={};$('app').classList.add('hidden');$('welcome').classList.remove('hidden');}});showAuth('login');
 
 </script>
 </body>
